@@ -4,3 +4,6 @@ tmp/
 plans/
 dev_tests/
 .env
+
+# Short-term agent memory (local task folders)
+.agents/local/
