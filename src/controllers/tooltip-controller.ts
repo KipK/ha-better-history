@@ -3,31 +3,52 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { PLOT_LEFT, PLOT_RIGHT, PLOT_WIDTH, xFor } from "../render/chart.js";
 import type { HistorySeries } from "../data/history.js";
 import { formatNumericValue } from "../data/decimal-precision.js";
-import { centeredTooltipTop, chooseTooltipSide, tooltipAnchorX } from "../render/tooltip-placement.js";
+import {
+  centeredTooltipTop,
+  chooseTooltipSide,
+  chooseTouchSide,
+  tooltipAnchorX,
+  touchTooltipAnchor,
+  touchTooltipMaxWidth,
+  type TooltipEdge,
+} from "../render/tooltip-placement.js";
 
 /** Width assumed for a tooltip that has not been measured yet; the real width replaces it after the first render. */
 const FALLBACK_TOOLTIP_WIDTH = 240;
+
+/** Gap (px) between the top of the graph and a touch tooltip. */
+const TOUCH_TOP_INSET = 8;
 
 export interface SyncedSeries {
   id: string;
   label: string;
   color: string;
   decimals?: number;
+  unit?: string;
 }
 
 export interface TooltipValue {
   label: string;
   color: string;
   value: string;
+  /** Unit of the series, when it has one; `value` stays the bare formatted number. */
+  unit?: string;
 }
 
 export interface TooltipState {
   x: number;
   tooltipX: number;
   y: number;
-  /** Container x (px) of the tooltip edge touching the cursor, used by the "left" and "right" placements. */
+  /** Container x (px) where the tooltip is anchored, used by the "left" and "right" placements. */
   anchorX: number;
-  /** Beside the cursor ("left" / "right") for pointers, above or below it for touch and narrow containers. */
+  /** Edge of the tooltip that sits at `anchorX`. */
+  anchorEdge: TooltipEdge;
+  /** True on touch screens, where the tooltip shows colored dots and values only. */
+  touch: boolean;
+  /**
+   * "left" / "right": beside the cursor with a pointer, pinned to that side of the graph on touch
+   * (the half opposite the finger). "above" / "below": pointer in a container too narrow for a side.
+   */
   placement: "above" | "below" | "left" | "right";
   rowCount: number;
   activeLeft: number;
@@ -49,6 +70,7 @@ interface InternalSeries {
   label: string;
   color: string;
   decimals?: number;
+  unit?: string;
   points: TooltipPoint[];
 }
 
@@ -154,7 +176,7 @@ export class TooltipController implements ReactiveController {
       .flatMap((s) => {
         const f = fetched.find((fs) => fs.source.id === s.id);
         if (!f || f.points.length === 0) return [];
-        return [{ id: s.id, label: s.label, color: s.color, decimals: s.decimals, points: f.points }];
+        return [{ id: s.id, label: s.label, color: s.color, decimals: s.decimals, unit: s.unit, points: f.points }];
       });
     this._clear();
   }
@@ -211,12 +233,12 @@ export class TooltipController implements ReactiveController {
     const selectedTime = selectedPoint.time;
     const values: TooltipValue[] = activeSeries.flatMap((s) => {
       const p = this._pointAtOrBefore(s.points, selectedTime);
-      return p ? [{ label: s.label, color: s.color, value: formatNumericValue(p.value, s.decimals, this._language) }] : [];
+      return p ? [{ label: s.label, color: s.color, value: formatNumericValue(p.value, s.decimals, this._language), unit: s.unit }] : [];
     });
     const rowCount = values.length;
     const tooltipHeight = this._tooltipHeight(rowCount);
     const selectedX = xFor(selectedTime, this._timeBounds);
-    const { placement, anchorX, y: tooltipY } = this._layout(pt, selectedX, tooltipHeight);
+    const { placement, anchorX, anchorEdge, y: tooltipY } = this._layout(pt, selectedX, tooltipHeight);
 
     if (values.length === 0) {
       if (this.tooltip !== undefined) {
@@ -237,6 +259,8 @@ export class TooltipController implements ReactiveController {
       Math.abs(this.tooltip.tooltipX - Math.min(Math.max(pt.x, PLOT_LEFT + 80), PLOT_RIGHT - 80)) < 1 &&
       Math.abs(this.tooltip.y - tooltipY) < 1 &&
       Math.abs(this.tooltip.anchorX - anchorX) < 1 &&
+      this.tooltip.anchorEdge === anchorEdge &&
+      this.tooltip.touch === pt.touchLike &&
       this.tooltip.placement === placement &&
       this.tooltip.rowCount === rowCount
     ) {
@@ -250,6 +274,8 @@ export class TooltipController implements ReactiveController {
       tooltipX,
       y: tooltipY,
       anchorX,
+      anchorEdge,
+      touch: pt.touchLike,
       placement,
       rowCount,
       activeLeft: pt.activeLeft,
@@ -267,49 +293,69 @@ export class TooltipController implements ReactiveController {
 
   /**
    * A pointer gets the tooltip beside both itself and the highlighted instant, so neither the
-   * cursor nor the axis line (snapped to the nearest data point) is covered. Touch and containers
-   * too narrow for either side keep the tooltip above or below the cursor.
+   * cursor nor the axis line (snapped to the nearest data point) is covered; a container too
+   * narrow for either side falls back to above or below the cursor. A finger hides what is
+   * under it, so touch pins a compact tooltip (dots and values, no labels) to the top of the
+   * side of the graph that clears the finger.
    */
   private _layout(
     pt: PointerChartPoint,
     selectedX: number,
     tooltipHeight: number,
-  ): { placement: TooltipState["placement"]; anchorX: number; y: number } {
-    if (!pt.touchLike) {
-      const axisLeft = svgXToContainerPx(selectedX, pt.activeLeft, pt.activeWidth);
-      const spanLeft = Math.min(pt.left, axisLeft);
-      const spanRight = Math.max(pt.left, axisLeft);
-      const previous = this.tooltip?.placement;
-      const side = chooseTooltipSide({
+  ): { placement: TooltipState["placement"]; anchorX: number; anchorEdge: TooltipEdge; y: number } {
+    const axisLeft = svgXToContainerPx(selectedX, pt.activeLeft, pt.activeWidth);
+    const spanLeft = Math.min(pt.left, axisLeft);
+    const spanRight = Math.max(pt.left, axisLeft);
+    const previous = this.tooltip?.placement;
+    const previousSide = previous === "left" || previous === "right" ? previous : undefined;
+
+    if (pt.touchLike) {
+      const side = chooseTouchSide({
         spanLeft,
         spanRight,
+        graphLeft: pt.activeLeft,
+        graphWidth: pt.activeWidth,
         tooltipWidth: this._tooltipWidth(),
-        containerWidth: pt.containerWidth,
-        previous: previous === "left" || previous === "right" ? previous : undefined,
+        previous: previousSide,
       });
+      const minTop = this._minTooltipTop(pt);
+      const maxTop = Math.max(minTop, this._maxTooltipBottom(pt) - tooltipHeight);
 
-      if (side) {
-        return {
-          placement: side,
-          anchorX: tooltipAnchorX(side, spanLeft, spanRight),
-          y: centeredTooltipTop(pt.y, tooltipHeight, this._minTooltipTop(pt), this._maxTooltipBottom(pt)),
-        };
-      }
+      return {
+        placement: side,
+        ...touchTooltipAnchor(side, pt.activeLeft, pt.activeWidth),
+        y: Math.min(Math.max(pt.activeTop + TOUCH_TOP_INSET, minTop), maxTop),
+      };
+    }
+
+    const side = chooseTooltipSide({
+      spanLeft,
+      spanRight,
+      tooltipWidth: this._tooltipWidth(),
+      containerWidth: pt.containerWidth,
+      previous: previousSide,
+    });
+
+    if (side) {
+      return {
+        placement: side,
+        anchorX: tooltipAnchorX(side, spanLeft, spanRight),
+        anchorEdge: side === "right" ? "left" : "right",
+        y: centeredTooltipTop(pt.y, tooltipHeight, this._minTooltipTop(pt), this._maxTooltipBottom(pt)),
+      };
     }
 
     const placement = this._placement(pt, tooltipHeight);
-    return { placement, anchorX: pt.left, y: this._tooltipY(pt, placement, tooltipHeight) };
+    return { placement, anchorX: pt.left, anchorEdge: "left", y: this._tooltipY(pt, placement, tooltipHeight) };
   }
 
   private _placement(pt: PointerChartPoint, tooltipHeight: number): "above" | "below" {
     const activeBottom = pt.activeTop + pt.activeHeight;
-    const preferred = pt.touchLike
-      ? pt.y < pt.activeTop + pt.activeHeight / 2 ? "above" : "below"
-      : activeBottom - pt.y < 120 ? "above" : "below";
+    const preferred = activeBottom - pt.y < 120 ? "above" : "below";
     const minTop = this._minTooltipTop(pt);
     const maxBottom = this._maxTooltipBottom(pt);
-    const aboveTop = this._tooltipAnchorY(pt, "above") - tooltipHeight - 10;
-    const belowBottom = this._tooltipAnchorY(pt, "below") + tooltipHeight + 10;
+    const aboveTop = this._tooltipAnchorY(pt) - tooltipHeight - 10;
+    const belowBottom = this._tooltipAnchorY(pt) + tooltipHeight + 10;
     const aboveFits = aboveTop >= minTop;
     const belowFits = belowBottom <= maxBottom;
 
@@ -318,28 +364,22 @@ export class TooltipController implements ReactiveController {
     if (aboveFits) return "above";
     if (belowFits) return "below";
 
-    const aboveSpace = this._tooltipAnchorY(pt, "above") - minTop;
-    const belowSpace = maxBottom - this._tooltipAnchorY(pt, "below");
+    const aboveSpace = this._tooltipAnchorY(pt) - minTop;
+    const belowSpace = maxBottom - this._tooltipAnchorY(pt);
     return aboveSpace >= belowSpace ? "above" : "below";
   }
 
   private _tooltipY(pt: PointerChartPoint, placement: "above" | "below", tooltipHeight: number): number {
     const desired = placement === "above"
-      ? this._tooltipAnchorY(pt, placement) - tooltipHeight - 10
-      : this._tooltipAnchorY(pt, placement) + 10;
+      ? this._tooltipAnchorY(pt) - tooltipHeight - 10
+      : this._tooltipAnchorY(pt) + 10;
     const minTop = this._minTooltipTop(pt);
     const maxTop = Math.max(minTop, this._maxTooltipBottom(pt) - tooltipHeight);
 
     return Math.min(Math.max(desired, minTop), maxTop);
   }
 
-  private _tooltipAnchorY(pt: PointerChartPoint, placement: "above" | "below"): number {
-    if (pt.touchLike) {
-      return placement === "above"
-        ? pt.activeTop + pt.activeHeight - 10
-        : pt.activeTop + 10;
-    }
-
+  private _tooltipAnchorY(pt: PointerChartPoint): number {
     return Math.min(Math.max(pt.y, pt.activeTop + 28), pt.activeTop + pt.activeHeight - 28);
   }
 
@@ -476,8 +516,10 @@ export class TooltipController implements ReactiveController {
     const { placement, activeLeft, activeWidth } = this.tooltip;
     const axisLeft = svgXToContainerPx(this.tooltip.x, activeLeft, activeWidth);
     const tooltipLeft = svgXToContainerPx(this.tooltip.tooltipX, activeLeft, activeWidth);
+    const { anchorEdge, touch } = this.tooltip;
+    const widthCap = touch ? `max-width:min(${touchTooltipMaxWidth(activeWidth)}px,calc(100% - 16px));` : "";
     const tooltipStyle = placement === "left" || placement === "right"
-      ? `left:${this.tooltip.anchorX.toFixed(1)}px;top:${this.tooltip.y.toFixed(1)}px;transform:${placement === "left" ? "translateX(-100%)" : "none"};`
+      ? `left:${this.tooltip.anchorX.toFixed(1)}px;top:${this.tooltip.y.toFixed(1)}px;transform:${anchorEdge === "right" ? "translateX(-100%)" : "none"};${widthCap}`
       : `left:clamp(150px,${tooltipLeft.toFixed(1)}px,calc(100% - 150px));top:${this.tooltip.y.toFixed(1)}px;transform:translateX(-50%);`;
 
     return html`
@@ -485,6 +527,7 @@ export class TooltipController implements ReactiveController {
       <div
         class="tooltip"
         data-placement=${placement}
+        ?data-touch=${touch}
         style=${tooltipStyle}
       >
         <div class="tooltip-time">${new Date(this.tooltip.time).toLocaleString()}</div>
@@ -492,8 +535,8 @@ export class TooltipController implements ReactiveController {
           (v) => html`
             <div class="tooltip-row">
               <span class="tooltip-dot" style=${`background:${v.color}`}></span>
-              <span class="tooltip-label">${v.label}</span>
-              <span>${v.value}</span>
+              ${touch ? nothing : html`<span class="tooltip-label">${v.label}</span>`}
+              <span>${v.unit ? `${v.value}\u00a0${v.unit}` : v.value}</span>
             </div>
           `
         )}

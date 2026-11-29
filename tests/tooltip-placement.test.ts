@@ -3,9 +3,13 @@ import {
   TOOLTIP_EDGE_MARGIN,
   TOOLTIP_FLIP_HYSTERESIS,
   TOOLTIP_SIDE_GAP,
+  TOUCH_TOOLTIP_MIN_WIDTH,
   centeredTooltipTop,
   chooseTooltipSide,
+  chooseTouchSide,
   tooltipAnchorX,
+  touchTooltipAnchor,
+  touchTooltipMaxWidth,
 } from "../src/render/tooltip-placement.js";
 
 const WIDTH = 200;
@@ -69,5 +73,47 @@ describe("centeredTooltipTop", () => {
 
   it("keeps the top when the tooltip is taller than the room", () => {
     expect(centeredTooltipTop(100, 500, 8, 300)).toBe(8);
+  });
+});
+
+describe("touch tooltip", () => {
+  const geometry = { graphLeft: 40, graphWidth: 600, tooltipWidth: 130 };
+  const clearance = TOOLTIP_SIDE_GAP + 130 + TOOLTIP_EDGE_MARGIN;
+
+  it("goes to the half of the graph opposite the finger", () => {
+    expect(chooseTouchSide({ ...geometry, spanLeft: 80, spanRight: 80 })).toBe("right");
+    expect(chooseTouchSide({ ...geometry, spanLeft: 500, spanRight: 500 })).toBe("left");
+  });
+
+  it("keeps its side while it still clears the finger and the highlighted instant", () => {
+    const x = 40 + 600 - clearance; // last x where the right side clears
+    expect(chooseTouchSide({ ...geometry, spanLeft: x, spanRight: x, previous: "right" })).toBe("right");
+    expect(chooseTouchSide({ ...geometry, spanLeft: x + 1, spanRight: x + 1, previous: "right" })).toBe("left");
+  });
+
+  it("keeps the left side the same way", () => {
+    const x = 40 + clearance;
+    expect(chooseTouchSide({ ...geometry, spanLeft: x, spanRight: x, previous: "left" })).toBe("left");
+    expect(chooseTouchSide({ ...geometry, spanLeft: x - 1, spanRight: x - 1, previous: "left" })).toBe("right");
+  });
+
+  it("clears a highlighted instant far from the finger", () => {
+    expect(chooseTouchSide({ ...geometry, spanLeft: 250, spanRight: 540, previous: "right" })).toBe("left");
+  });
+
+  it("takes the half opposite the finger when neither side clears", () => {
+    const narrow = { graphLeft: 40, graphWidth: 200, tooltipWidth: 130 };
+    expect(chooseTouchSide({ ...narrow, spanLeft: 120, spanRight: 120 })).toBe("right");
+    expect(chooseTouchSide({ ...narrow, spanLeft: 160, spanRight: 160 })).toBe("left");
+  });
+
+  it("pins the tooltip to the edge of the graph on its side", () => {
+    expect(touchTooltipAnchor("right", 40, 300)).toEqual({ anchorX: 40 + 300 - TOOLTIP_EDGE_MARGIN, anchorEdge: "right" });
+    expect(touchTooltipAnchor("left", 40, 300)).toEqual({ anchorX: 40 + TOOLTIP_EDGE_MARGIN, anchorEdge: "left" });
+  });
+
+  it("caps the width at half the graph, never below the minimum", () => {
+    expect(touchTooltipMaxWidth(600)).toBe(300);
+    expect(touchTooltipMaxWidth(280)).toBe(TOUCH_TOOLTIP_MIN_WIDTH);
   });
 });

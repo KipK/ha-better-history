@@ -2149,6 +2149,7 @@ export class HaBetterHistory extends LitElement {
           label: s.label,
           color: s.color,
           decimals: resolveDecimals(this.hass, s.entity, s.id.startsWith("attr:"), s.decimals),
+          unit: s.unit,
         }))
       );
 

@@ -485,6 +485,15 @@ export const chartStyles = css`
     margin-top: 3px;
   }
 
+  /* Touch tooltips show colored dots and values only, so they stay narrow. */
+  .tooltip[data-touch] {
+    min-width: 0;
+  }
+
+  .tooltip[data-touch] .tooltip-row {
+    grid-template-columns: 8px auto;
+  }
+
   .tooltip-label {
     min-width: 0;
     overflow: hidden;
