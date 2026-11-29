@@ -25,6 +25,7 @@ Adopted mechanisms and rejected approaches, with the reason. One row each; rewri
 | Targets (device/area/floor/label/entity) stay a UI intent; `HistorySource` stays a concrete entity state or attribute | Grouped intent re-expands when registries change without touching history sources |
 | Overlay layers (date picker, target picker, attribute browser) use browser history so Back closes them, except when HA owns the dialog history (`haDialogOwnsHistory`) | Back must not leave the page; HA dialogs interpret popstate themselves |
 | Consumers read runtime state through `getRuntimeConfigSnapshot()` (detached, no points, no fetch) instead of mirroring events | One source of truth for what is currently configured |
+| With a mouse the tooltip sits beside the cursor and the snapped axis line (right, flipping left with hysteresis), never over them; touch and containers too narrow for a side keep above/below | The tooltip must not hide the curves at the inspected instant; same convention as HA, ECharts and Grafana. No placement option: one correct behavior |
 | Tooltip decimals are resolved at display time and are not part of load signatures or scale bounds | Registry-only changes refresh without refetching; attributes never inherit state precision |
 | Agent memory in two tiers: versioned `.agents/context/` and local `.agents/local/` | Long-term memory stays small and current |
 

@@ -15,6 +15,7 @@ Data direction: `config` / properties -> `resolveConfig` -> `ResolvedConfig.seri
 | `src/ha-better-history.ts` | The element: properties, `willUpdate` fetch orchestration, render, legend, controls bar, viewer tools, zoom/pan gestures, axis-dot drag, picker overlays, browser-history layers, import/export, live clock |
 | `src/controllers/data-controller.ts` | `DataController`: load sessions, `fetch`, `addSources`, `removeSources`, `updateLivePoints`, `setImportedSeries`, `changedSourceIds` |
 | `src/controllers/tooltip-controller.ts` | `TooltipController`: pointer to nearest point, placement, `tooltip-changed` event |
+| `src/render/tooltip-placement.ts` | Pure tooltip layout: side choice with flip hysteresis, anchor, vertical centring |
 | `src/data/history.ts` | `HistorySource` / `HistorySeries` / `HistoryPoint`, `entityStateSource`, `attributeSource`, `fetchHistory`, `HistoryDataAccumulator`, `sourceSetLoadSignature`, adaptive chunking |
 | `src/data/history-queue.ts` | `runHistoryQueue`: batch runner, default concurrency 1 |
 | `src/data/resolve-config.ts` | `resolveConfig`: config/properties to `ResolvedConfig`; series ids, climate expansion, scale group keys, temperature-unit normalization |
@@ -73,7 +74,7 @@ Data direction: `config` / properties -> `resolveConfig` -> `ResolvedConfig.seri
 | Colors | `src/render/colors.ts`; legend/axis dots in the element |
 | Graph geometry, paths, columns, segments | `src/render/chart.ts` |
 | Climate heating area | `src/render/climate-overlay.ts`, per-graph call in `buildGraphGroups` |
-| Tooltip content or placement | `src/controllers/tooltip-controller.ts`; decimals in `src/data/decimal-precision.ts` |
+| Tooltip content or placement | `src/controllers/tooltip-controller.ts`, side choice in `src/render/tooltip-placement.ts`; decimals in `src/data/decimal-precision.ts` |
 | Picker row, chips, attribute browser, settings popup | `src/ui/entity-picker.ts` (template), handlers in the element and in `series-picker-element.ts` (both implement the same flows) |
 | Date picker behavior | `src/ui/date-picker.ts`, `_onDatePickerOpened` / `_onDatePickerClosed` and the browser-history helpers in the element |
 | Layout, theming | `src/styles/chart.css.ts` |

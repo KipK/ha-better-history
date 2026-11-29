@@ -465,6 +465,12 @@ export const chartStyles = css`
     will-change: left, top, transform;
   }
 
+  /* Beside the cursor the tooltip may switch sides; sliding across the cursor would look broken. */
+  .tooltip[data-placement="left"],
+  .tooltip[data-placement="right"] {
+    transition: top 90ms ease-out;
+  }
+
   .tooltip-time {
     margin-bottom: 6px;
     color: var(--better-history-muted-color, var(--secondary-text-color, #888));

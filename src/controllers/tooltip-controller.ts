@@ -3,6 +3,10 @@ import type { ReactiveController, ReactiveControllerHost } from "lit";
 import { PLOT_LEFT, PLOT_RIGHT, PLOT_WIDTH, xFor } from "../render/chart.js";
 import type { HistorySeries } from "../data/history.js";
 import { formatNumericValue } from "../data/decimal-precision.js";
+import { centeredTooltipTop, chooseTooltipSide, tooltipAnchorX } from "../render/tooltip-placement.js";
+
+/** Width assumed for a tooltip that has not been measured yet; the real width replaces it after the first render. */
+const FALLBACK_TOOLTIP_WIDTH = 240;
 
 export interface SyncedSeries {
   id: string;
@@ -21,7 +25,10 @@ export interface TooltipState {
   x: number;
   tooltipX: number;
   y: number;
-  placement: "above" | "below";
+  /** Container x (px) of the tooltip edge touching the cursor, used by the "left" and "right" placements. */
+  anchorX: number;
+  /** Beside the cursor ("left" / "right") for pointers, above or below it for touch and narrow containers. */
+  placement: "above" | "below" | "left" | "right";
   rowCount: number;
   activeLeft: number;
   activeTop: number;
@@ -48,6 +55,9 @@ interface InternalSeries {
 interface PointerChartPoint {
   x: number;
   y: number;
+  /** Pointer x in container pixels. */
+  left: number;
+  containerWidth: number;
   viewportTop: number;
   viewportBottom: number;
   activeLeft: number;
@@ -57,6 +67,11 @@ interface PointerChartPoint {
   activeIds: Set<string>;
   activeKey: string;
   touchLike: boolean;
+}
+
+/** Converts an x in the fixed SVG frame to pixels inside the chart container. */
+function svgXToContainerPx(svgX: number, activeLeft: number, activeWidth: number): number {
+  return activeLeft + ((svgX - PLOT_LEFT) / PLOT_WIDTH) * activeWidth;
 }
 
 export class TooltipController implements ReactiveController {
@@ -71,7 +86,7 @@ export class TooltipController implements ReactiveController {
   private _frame?: number;
   private _pendingPoint?: PointerChartPoint;
   private _timeBounds = { start: 0, end: 1 };
-  private _measuredTooltip?: { rowCount: number; height: number };
+  private _measuredTooltip?: { rowCount: number; height: number; width: number };
 
   constructor(host: ReactiveControllerHost & EventTarget & { renderRoot?: ParentNode }) {
     this._host = host;
@@ -93,14 +108,18 @@ export class TooltipController implements ReactiveController {
     const tooltipEl = this._host.renderRoot?.querySelector?.(".tooltip");
     if (!(tooltipEl instanceof HTMLElement)) return;
 
-    const height = tooltipEl.getBoundingClientRect().height;
+    const { height, width } = tooltipEl.getBoundingClientRect();
     const rowCount = this.tooltip.rowCount;
     const previous = this._measuredTooltip;
-    if (height <= 0 || (previous?.rowCount === rowCount && Math.abs(previous.height - height) < 1)) {
+    if (
+      height <= 0 ||
+      width <= 0 ||
+      (previous?.rowCount === rowCount && Math.abs(previous.height - height) < 1 && Math.abs(previous.width - width) < 1)
+    ) {
       return;
     }
 
-    this._measuredTooltip = { rowCount, height };
+    this._measuredTooltip = { rowCount, height, width };
     this._apply();
   }
 
@@ -196,8 +215,8 @@ export class TooltipController implements ReactiveController {
     });
     const rowCount = values.length;
     const tooltipHeight = this._tooltipHeight(rowCount);
-    const placement = this._placement(pt, tooltipHeight);
-    const tooltipY = this._tooltipY(pt, placement, tooltipHeight);
+    const selectedX = xFor(selectedTime, this._timeBounds);
+    const { placement, anchorX, y: tooltipY } = this._layout(pt, selectedX, tooltipHeight);
 
     if (values.length === 0) {
       if (this.tooltip !== undefined) {
@@ -217,6 +236,7 @@ export class TooltipController implements ReactiveController {
       this.tooltip.activeKey === pt.activeKey &&
       Math.abs(this.tooltip.tooltipX - Math.min(Math.max(pt.x, PLOT_LEFT + 80), PLOT_RIGHT - 80)) < 1 &&
       Math.abs(this.tooltip.y - tooltipY) < 1 &&
+      Math.abs(this.tooltip.anchorX - anchorX) < 1 &&
       this.tooltip.placement === placement &&
       this.tooltip.rowCount === rowCount
     ) {
@@ -226,9 +246,10 @@ export class TooltipController implements ReactiveController {
     const tooltipX = Math.min(Math.max(pt.x, PLOT_LEFT + 80), PLOT_RIGHT - 80);
 
     this.tooltip = {
-      x: xFor(selectedTime, this._timeBounds),
+      x: selectedX,
       tooltipX,
       y: tooltipY,
+      anchorX,
       placement,
       rowCount,
       activeLeft: pt.activeLeft,
@@ -242,6 +263,42 @@ export class TooltipController implements ReactiveController {
 
     this._host.requestUpdate();
     this._emit();
+  }
+
+  /**
+   * A pointer gets the tooltip beside both itself and the highlighted instant, so neither the
+   * cursor nor the axis line (snapped to the nearest data point) is covered. Touch and containers
+   * too narrow for either side keep the tooltip above or below the cursor.
+   */
+  private _layout(
+    pt: PointerChartPoint,
+    selectedX: number,
+    tooltipHeight: number,
+  ): { placement: TooltipState["placement"]; anchorX: number; y: number } {
+    if (!pt.touchLike) {
+      const axisLeft = svgXToContainerPx(selectedX, pt.activeLeft, pt.activeWidth);
+      const spanLeft = Math.min(pt.left, axisLeft);
+      const spanRight = Math.max(pt.left, axisLeft);
+      const previous = this.tooltip?.placement;
+      const side = chooseTooltipSide({
+        spanLeft,
+        spanRight,
+        tooltipWidth: this._tooltipWidth(),
+        containerWidth: pt.containerWidth,
+        previous: previous === "left" || previous === "right" ? previous : undefined,
+      });
+
+      if (side) {
+        return {
+          placement: side,
+          anchorX: tooltipAnchorX(side, spanLeft, spanRight),
+          y: centeredTooltipTop(pt.y, tooltipHeight, this._minTooltipTop(pt), this._maxTooltipBottom(pt)),
+        };
+      }
+    }
+
+    const placement = this._placement(pt, tooltipHeight);
+    return { placement, anchorX: pt.left, y: this._tooltipY(pt, placement, tooltipHeight) };
   }
 
   private _placement(pt: PointerChartPoint, tooltipHeight: number): "above" | "below" {
@@ -290,6 +347,10 @@ export class TooltipController implements ReactiveController {
     if (this._measuredTooltip?.rowCount === rowCount) return this._measuredTooltip.height;
 
     return 34 + rowCount * 18;
+  }
+
+  private _tooltipWidth(): number {
+    return this._measuredTooltip?.width ?? FALLBACK_TOOLTIP_WIDTH;
   }
 
   private _minTooltipTop(pt: PointerChartPoint): number {
@@ -395,6 +456,8 @@ export class TooltipController implements ReactiveController {
     return {
       x: PLOT_LEFT + ((event.clientX - canvasRect.left) / canvasRect.width) * PLOT_WIDTH,
       y: event.clientY - containerRect.top,
+      left: event.clientX - containerRect.left,
+      containerWidth: containerRect.width,
       viewportTop: Math.max(0, -containerRect.top),
       viewportBottom: Math.min(containerRect.height, viewportHeight - containerRect.top),
       activeLeft,
@@ -410,15 +473,19 @@ export class TooltipController implements ReactiveController {
   renderTooltip(): TemplateResult | typeof nothing {
     if (!this.tooltip) return nothing;
 
-    const axisLeft = this.tooltip.activeLeft + ((this.tooltip.x - PLOT_LEFT) / PLOT_WIDTH) * this.tooltip.activeWidth;
-    const tooltipLeft = this.tooltip.activeLeft + ((this.tooltip.tooltipX - PLOT_LEFT) / PLOT_WIDTH) * this.tooltip.activeWidth;
+    const { placement, activeLeft, activeWidth } = this.tooltip;
+    const axisLeft = svgXToContainerPx(this.tooltip.x, activeLeft, activeWidth);
+    const tooltipLeft = svgXToContainerPx(this.tooltip.tooltipX, activeLeft, activeWidth);
+    const tooltipStyle = placement === "left" || placement === "right"
+      ? `left:${this.tooltip.anchorX.toFixed(1)}px;top:${this.tooltip.y.toFixed(1)}px;transform:${placement === "left" ? "translateX(-100%)" : "none"};`
+      : `left:clamp(150px,${tooltipLeft.toFixed(1)}px,calc(100% - 150px));top:${this.tooltip.y.toFixed(1)}px;transform:translateX(-50%);`;
 
     return html`
       <div class="tooltip-axis-pointer" style=${`left:${axisLeft.toFixed(1)}px;top:${this.tooltip.activeTop.toFixed(1)}px;height:${this.tooltip.activeHeight.toFixed(1)}px;`}></div>
       <div
         class="tooltip"
-        data-placement=${this.tooltip.placement}
-        style=${`left:clamp(150px,${tooltipLeft.toFixed(1)}px,calc(100% - 150px));top:${this.tooltip.y.toFixed(1)}px;transform:translateX(-50%);`}
+        data-placement=${placement}
+        style=${tooltipStyle}
       >
         <div class="tooltip-time">${new Date(this.tooltip.time).toLocaleString()}</div>
         ${this.tooltip.values.map(
