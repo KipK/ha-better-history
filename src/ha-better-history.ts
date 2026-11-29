@@ -356,6 +356,7 @@ export class HaBetterHistory extends LitElement {
   private _observedChartSurface?: Element;
   private _surfaceHeaderObserver?: ResizeObserver;
   private _observedSurfaceHeader?: Element;
+  private _surfaceHeaderContentHeight = 0;
   private _lastContentHeight = 0;
   private _measuredGraphLayout?: { graphCount: number; graphHeight: number; overheadHeight: number };
   private _graphMouseDrag?: GraphMouseDrag;
@@ -478,6 +479,9 @@ export class HaBetterHistory extends LitElement {
     if (constrained) {
       if (this._chartSurfaceHeight !== height) this._chartSurfaceHeight = height;
       if (!this._chartSurfaceConstrained) this._chartSurfaceConstrained = true;
+      // The header overlays the chart: once the graphs are fitted to the surface, the room reserved
+      // for it must be re-evaluated, or the first graph stays hidden behind it.
+      this._syncSurfaceHeaderOffset(this._surfaceHeaderContentHeight);
       return;
     }
 
@@ -494,6 +498,7 @@ export class HaBetterHistory extends LitElement {
       }
 
       if (this._observedSurfaceHeader && !header) {
+        this._surfaceHeaderContentHeight = 0;
         this._syncSurfaceHeaderOffset(0);
       }
 
@@ -503,6 +508,7 @@ export class HaBetterHistory extends LitElement {
         if (!this._surfaceHeaderObserver) {
           this._surfaceHeaderObserver = new ResizeObserver((entries) => {
             for (const entry of entries) {
+              this._surfaceHeaderContentHeight = entry.contentRect.height;
               this._syncSurfaceHeaderOffset(entry.contentRect.height);
             }
           });
