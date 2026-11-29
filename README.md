@@ -183,6 +183,8 @@ Tick density adapts to graph height, with at least 36 pixels between displayed l
 gutters adapt to text width. Tooltip decimals do not change historical points, curve geometry, or
 scale bounds. Right-click or long-press runtime attribute chips or direct entity chips to edit
 decimals; explicit session overrides are included in runtime snapshots and dashboard YAML exports.
+The same menu of a numeric direct entity chip also edits its unit (shown with the unit Home
+Assistant reports for the entity; an emptied field returns to it) and its graph group.
 History JSON export includes effective tooltip precision so imported data keeps its presentation.
 
 ## Attribute units

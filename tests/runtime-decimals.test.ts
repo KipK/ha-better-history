@@ -9,10 +9,10 @@ interface Internals {
   _selectedTargets: { entity_id?: string[] };
   _selectedSources: HistorySource[];
   _sourceSettingsSourceId?: string;
-  _targetDecimals: Record<string, number>;
+  _targetSettings: Record<string, { decimals?: number; unit?: string; group?: string }>;
   _data: DataController;
   _buildRenderSeries(): RenderableSeries[];
-  _updateTargetDecimals(entityId: string, value: string): void;
+  _updateTargetSettings(entityId: string, patch: { decimals?: number; unit?: string; group?: string }): void;
   _updateSourceSettings(patch: Partial<HistorySource>): void;
   _onTargetSelectionChanged(value: unknown, openAttributes?: boolean): void;
   _parseImportedSeries(series: unknown[]): { series: HistorySeries[] };
@@ -46,18 +46,35 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 describe("runtime decimal overrides", () => {
   it("edits direct entities without changing target intent, bounds, or fetching history", () => {
     const { component, internals, fetch, add, remove } = setup();
-    internals._updateTargetDecimals("sensor.room", "0");
-    internals.willUpdate(new Map([["_targetDecimals", {}]]));
+    internals._updateTargetSettings("sensor.room", { decimals: 0 });
+    internals.willUpdate(new Map([["_targetSettings", {}]]));
     expect(internals._selectedTargets).toEqual({ entity_id: ["sensor.room"] });
     expect(internals._buildRenderSeries()[0].decimals).toBe(0);
     expect(component.getRuntimeConfigSnapshot().series[0].decimals).toBe(0);
-    internals._updateTargetDecimals("sensor.room", "");
-    internals.willUpdate(new Map([["_targetDecimals", {}]]));
+    internals._updateTargetSettings("sensor.room", { decimals: undefined });
+    internals.willUpdate(new Map([["_targetSettings", {}]]));
     expect(internals._buildRenderSeries()[0].decimals).toBeUndefined();
     expect(component.getRuntimeConfigSnapshot().series[0]).not.toHaveProperty("decimals");
     expect(fetch).not.toHaveBeenCalled();
     expect(add).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
+  });
+
+  it("overrides the unit and group of a direct entity, starting from the unit Home Assistant reports", () => {
+    const { component, internals, fetch } = setup();
+    expect(internals._buildRenderSeries()[0].unit).toBe("°C");
+
+    internals._updateTargetSettings("sensor.room", { unit: "°F", group: "indoor" });
+    internals.willUpdate(new Map([["_targetSettings", {}]]));
+    const [series] = internals._buildRenderSeries();
+    expect(series.unit).toBe("°F");
+    expect(series.scaleGroupKey).toBe("group:indoor");
+    expect(component.getRuntimeConfigSnapshot().series[0]).toMatchObject({ unit: "°F", group: "indoor" });
+
+    internals._updateTargetSettings("sensor.room", { unit: undefined, group: undefined });
+    expect(internals._targetSettings).toEqual({});
+    expect(internals._buildRenderSeries()[0].unit).toBe("°C");
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("updates nested attributes without refetching and drops overrides when a target is removed", () => {
@@ -75,14 +92,14 @@ describe("runtime decimal overrides", () => {
     expect(component.getRuntimeConfigSnapshot().series.find((s) => s.attribute === "nested.value")?.decimals).toBe(3);
     expect(fetch).not.toHaveBeenCalled();
     expect(add).not.toHaveBeenCalled();
-    internals._updateTargetDecimals("sensor.room", "0");
+    internals._updateTargetSettings("sensor.room", { decimals: 0 });
     internals._onTargetSelectionChanged({ entity_id: [] }, false);
-    expect(internals._targetDecimals).toEqual({});
+    expect(internals._targetSettings).toEqual({});
   });
 
   it("preserves decimal precision and raw points through JSON export/import", async () => {
     const { internals } = setup();
-    internals._updateTargetDecimals("sensor.room", "0");
+    internals._updateTargetSettings("sensor.room", { decimals: 0 });
     internals._data.series = [{
       source: { id: "state:sensor.room", kind: "entity_state", entityId: "sensor.room", label: "Room", valueType: "number" },
       points: [{ time: Date.parse("2026-01-01T12:00:00Z"), value: 19.364 }],

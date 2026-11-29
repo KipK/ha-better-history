@@ -263,7 +263,13 @@ export interface EntityPickerRenderOpts {
   onSourceSettingsDecimalsChanged?(value: string): void;
   entityActionsEntityId?: string;
   entityActionsDecimals?: number;
+  /** Unit shown for the entity: its override, else the unit Home Assistant reports. */
+  entityActionsUnit?: string;
+  entityActionsGroup?: string;
+  /** Present only when the entity's settings can be edited here (not for configured series). */
   onEntityDecimalsChanged?(entityId: string, value: string): void;
+  onEntityUnitChanged?(entityId: string, value: string): void;
+  onEntityGroupChanged?(entityId: string, value: string): void;
   onEntityActionsClose?(): void;
   onEntityAttributesSelect?(entityId: string): void;
   onSourceSettingsOpen(source: HistorySource, event: Event): void;
@@ -742,6 +748,30 @@ function renderDecimalsField(opts: EntityPickerRenderOpts, decimals: number | un
   `;
 }
 
+/**
+ * Text setting committed on change (blur or Enter), not on every keystroke: an emptied field
+ * falls back to its default and is refilled, which would fight the user while they retype it.
+ */
+function renderTextSettingField(
+  opts: EntityPickerRenderOpts,
+  labelKey: string,
+  value: string | undefined,
+  placeholderKey: string,
+  onChange: (value: string) => void,
+): TemplateResult {
+  return html`
+    <label class="source-settings-field">
+      <span>${localize(opts.hass, labelKey)}</span>
+      <input
+        class="source-settings-input"
+        .value=${value ?? ""}
+        placeholder=${localize(opts.hass, placeholderKey)}
+        @change=${(event: Event) => onChange((event.target as HTMLInputElement).value)}
+      />
+    </label>
+  `;
+}
+
 function renderEntityActionsPopover(opts: EntityPickerRenderOpts): TemplateResult | typeof nothing {
   const entityId = opts.entityActionsEntityId;
   if (!entityId) return nothing;
@@ -759,7 +789,11 @@ function renderEntityActionsPopover(opts: EntityPickerRenderOpts): TemplateResul
       }}
     >
       ${opts.hass?.states[entityId] && entityStateSource(opts.hass.states[entityId]!)?.valueType === "number" && opts.onEntityDecimalsChanged
-        ? renderDecimalsField(opts, opts.entityActionsDecimals, (value) => opts.onEntityDecimalsChanged?.(entityId, value))
+        ? html`
+            ${renderDecimalsField(opts, opts.entityActionsDecimals, (value) => opts.onEntityDecimalsChanged?.(entityId, value))}
+            ${renderTextSettingField(opts, "attribute_unit", opts.entityActionsUnit, "attribute_unit_placeholder", (value) => opts.onEntityUnitChanged?.(entityId, value))}
+            ${renderTextSettingField(opts, "group", opts.entityActionsGroup, "group_placeholder", (value) => opts.onEntityGroupChanged?.(entityId, value))}
+          `
         : nothing}
       <button
         class="entity-actions-item"

@@ -153,6 +153,9 @@ function scaleGroupIndex(scaleGroup: string | undefined): number | undefined {
   return Number.isSafeInteger(index) && index > 0 ? index : undefined;
 }
 
+/** Presentation overrides of an entity added as a target; unset fields keep the entity's own values. */
+type TargetSettings = Pick<HistorySource, "decimals" | "unit" | "group">;
+
 function sourceGroup(source: HistorySource): string | undefined {
   return source.group ?? source.scaleGroup;
 }
@@ -253,7 +256,7 @@ export class HaBetterHistory extends LitElement {
   static styles = chartStyles;
 
   @property({ attribute: false }) hass?: HomeAssistant;
-  @state() private _targetDecimals: Record<string, number> = {};
+  @state() private _targetSettings: Record<string, TargetSettings> = {};
   @property({ attribute: false }) config?: BetterHistoryConfig;
   @property({ attribute: false }) entities?: string[];
   @property({ attribute: false }) attributeUnits?: AttributeUnitMap;
@@ -862,10 +865,15 @@ export class HaBetterHistory extends LitElement {
   }
 
   private _targetSources(): HistorySource[] {
-    return this.hass ? targetEntitySources(this.hass, this._selectedTargets).map((source) => ({
-      ...source,
-      decimals: this._targetDecimals[source.entityId],
-    })) : [];
+    return this.hass ? targetEntitySources(this.hass, this._selectedTargets).map((source) => {
+      const settings = this._targetSettings[source.entityId];
+      return {
+        ...source,
+        decimals: settings?.decimals,
+        unit: settings?.unit ?? source.unit,
+        group: settings?.group,
+      };
+    }) : [];
   }
 
   private _isDefaultSource(source: HistorySource): boolean {
@@ -2195,6 +2203,10 @@ export class HaBetterHistory extends LitElement {
       || !this._targetPickerLoadComplete
     ) return nothing;
 
+    const entityActionsSource = this._entityActionsEntityId
+      ? this._targetSources().find((source) => source.entityId === this._entityActionsEntityId)
+      : undefined;
+
     return renderEntityPicker({
       hass: this.hass,
       menuOpen: this._attributeMenuOpen,
@@ -2235,10 +2247,16 @@ export class HaBetterHistory extends LitElement {
       entityActionsEntityId: this._entityActionsEntityId,
       onEntityActionsClose: () => this._closeEntityActions(),
       onEntityAttributesSelect: () => this._selectAttributesFromEntityActions(),
-      entityActionsDecimals: this._entityActionsEntityId ? this._targetDecimals[this._entityActionsEntityId] : undefined,
-      onEntityDecimalsChanged: this._activeResolvedSeries().some((source) => source.id === `state:${this._entityActionsEntityId}`)
-        ? undefined
-        : (entityId, value) => this._updateTargetDecimals(entityId, value),
+      entityActionsDecimals: this._entityActionsEntityId ? this._targetSettings[this._entityActionsEntityId]?.decimals : undefined,
+      entityActionsUnit: entityActionsSource?.unit,
+      entityActionsGroup: entityActionsSource ? sourceGroup(entityActionsSource) : undefined,
+      ...(this._activeResolvedSeries().some((source) => source.id === `state:${this._entityActionsEntityId}`)
+        ? {}
+        : {
+            onEntityDecimalsChanged: (entityId: string, value: string) => this._updateTargetSettings(entityId, { decimals: parseDecimals(value) }),
+            onEntityUnitChanged: (entityId: string, value: string) => this._updateTargetSettings(entityId, { unit: value.trim() || undefined }),
+            onEntityGroupChanged: (entityId: string, value: string) => this._updateTargetSettings(entityId, { group: value.trim() || undefined }),
+          }),
       onSourceSettingsOpen: (source) => this._openSourceSettings(source),
       onSourceSettingsClose: () => { this._sourceSettingsSourceId = undefined; },
       onSourceSettingsDecimalsChanged: (value) => this._updateSourceSettings({ decimals: parseDecimals(value) }),
@@ -2886,7 +2904,7 @@ export class HaBetterHistory extends LitElement {
     this._importedSeriesMeta = imported.meta;
     this._importedDataActive = true;
     this._importedSources = imported.series.map((item) => item.source);
-    this._targetDecimals = {};
+    this._targetSettings = {};
     this._selectedSources = [];
     this._selectedTargets = {};
     this._removedConfigSourceIds = [];
@@ -3437,8 +3455,8 @@ export class HaBetterHistory extends LitElement {
     }
     const entityIds = this.hass ? resolveTargetEntityIds(this.hass, next) : [];
     const nextEffective = new Set(entityIds);
-    this._targetDecimals = Object.fromEntries(
-      Object.entries(this._targetDecimals).filter(([entityId]) => nextEffective.has(entityId)),
+    this._targetSettings = Object.fromEntries(
+      Object.entries(this._targetSettings).filter(([entityId]) => nextEffective.has(entityId)),
     );
 
     if (browseEntityId) {
@@ -3744,13 +3762,15 @@ export class HaBetterHistory extends LitElement {
     this._sourceSettingsSourceId = source.id;
   }
 
-  private _updateTargetDecimals(entityId: string, value: string): void {
+  private _updateTargetSettings(entityId: string, patch: Partial<TargetSettings>): void {
     if (!explicitTargetEntityIds(this._selectedTargets).includes(entityId)) return;
-    const decimals = parseDecimals(value);
-    const next = { ...this._targetDecimals };
-    if (decimals === undefined) delete next[entityId];
-    else next[entityId] = decimals;
-    this._targetDecimals = next;
+    const merged = Object.fromEntries(
+      Object.entries({ ...this._targetSettings[entityId], ...patch }).filter(([, value]) => value !== undefined),
+    ) as TargetSettings;
+    const next = { ...this._targetSettings };
+    if (Object.keys(merged).length === 0) delete next[entityId];
+    else next[entityId] = merged;
+    this._targetSettings = next;
   }
 
   private _updateSourceSettings(patch: Pick<HistorySource, "unit" | "group" | "scaleGroup" | "decimals">): void {

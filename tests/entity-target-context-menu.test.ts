@@ -155,3 +155,34 @@ describe("native entity ribbon touch settings", () => {
     expect(opts.onSourceSettingsDecimalsChanged).toHaveBeenCalledOnce();
   });
 });
+
+describe("entity actions popover", () => {
+  const hass = {
+    states: { "sensor.room": { entity_id: "sensor.room", state: "19.4", attributes: { unit_of_measurement: "°C" } } },
+  } as unknown as EntityPickerRenderOpts["hass"];
+
+  function settingInputs(opts: EntityPickerRenderOpts): TemplateResult[] {
+    return templates(renderEntityPicker(opts)).filter((template) => template.strings.join("").includes("source-settings-input"));
+  }
+
+  it("offers the unit prefilled with the entity unit, and the group, for a numeric entity", () => {
+    const opts: EntityPickerRenderOpts = {
+      ...options(), hass, entityActionsEntityId: "sensor.room", entityActionsUnit: "°C", entityActionsGroup: "indoor",
+      onEntityDecimalsChanged: vi.fn(), onEntityUnitChanged: vi.fn(), onEntityGroupChanged: vi.fn(),
+    };
+    const [decimals, unit, group] = settingInputs(opts);
+    expect(decimals.strings.join("")).toContain('type="number"');
+    expect(unit.values).toContain("°C");
+    expect(group.values).toContain("indoor");
+
+    handler(unit, "change")({ target: { value: "°F" } });
+    handler(group, "change")({ target: { value: "outdoor" } });
+    expect(opts.onEntityUnitChanged).toHaveBeenCalledWith("sensor.room", "°F");
+    expect(opts.onEntityGroupChanged).toHaveBeenCalledWith("sensor.room", "outdoor");
+  });
+
+  it("hides the settings when the entity is a configured series", () => {
+    const opts: EntityPickerRenderOpts = { ...options(), hass, entityActionsEntityId: "sensor.room" };
+    expect(settingInputs(opts)).toHaveLength(0);
+  });
+});
