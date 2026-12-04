@@ -1,5 +1,6 @@
 import type { HistorySource } from "./history.js";
 import { normalizeDecimals } from "./decimal-precision.js";
+import { normalizeMultiplier } from "./format.js";
 import type {
   BetterHistoryConfig,
   BetterHistoryLineMode,
@@ -64,6 +65,7 @@ function sourceToSeries(source: HistorySource): SeriesConfig {
     label: source.label,
     ...(source.unit !== undefined ? { unit: source.unit } : {}),
     ...(normalizeDecimals(source.decimals) !== undefined ? { decimals: source.decimals } : {}),
+    ...(normalizeMultiplier(source.multiplier) !== undefined ? { multiplier: source.multiplier } : {}),
     ...(group !== undefined ? { group } : {}),
     ...(scalePreference ? { scalePreference } : {}),
   };

@@ -5,7 +5,7 @@ import type { HomeAssistant } from "../types/ha.js";
 import type { HistoryValueType } from "./value-type.js";
 import { isAttributeTemperatureUnit, unitForAttributePath } from "./attribute-units.js";
 import { isSameTemperatureUnit, isTemperatureUnit } from "./temperature-units.js";
-import { isUnavailableState } from "./format.js";
+import { isUnavailableState, normalizeMultiplier } from "./format.js";
 import { normalizeDecimals } from "./decimal-precision.js";
 
 export function resolvedSeriesToSource(s: ResolvedSeries): HistorySource {
@@ -18,6 +18,7 @@ export function resolvedSeriesToSource(s: ResolvedSeries): HistorySource {
     valueType: s.valueType,
     unit: s.unit,
     decimals: s.decimals,
+    multiplier: s.multiplier,
     scalePreference: s.scalePreference
   };
 }
@@ -185,6 +186,7 @@ function seriesFromConfig(
     color: cfg.color ?? paletteColor(index),
     unit,
     decimals: normalizeDecimals(cfg.decimals),
+    multiplier: normalizeMultiplier(cfg.multiplier),
     scaleGroupKey: scaleGroupKey(id, unit, scaleGroup, vt),
     scaleMode: cfg.scaleMode ?? "auto",
     scaleMin: cfg.scaleMin,

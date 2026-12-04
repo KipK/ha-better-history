@@ -1,6 +1,6 @@
 import type { HassEntity, HomeAssistant } from "../types/ha.js";
 import type { HistorySourceKind, HistoryValueType } from "./value-type.js";
-import { asNumber, asString, isUnavailableState } from "./format.js";
+import { asNumber, asString, isUnavailableState, normalizeMultiplier } from "./format.js";
 import { performanceNow, type PerformanceDetails } from "../utils/performance.js";
 import { runHistoryQueue, type HistoryQueueTask } from "./history-queue.js";
 
@@ -15,6 +15,8 @@ export interface HistorySource {
   valueType: HistoryValueType;
   unit?: string;
   decimals?: number;
+  /** Factor applied to numeric values when they are parsed; see `normalizeMultiplier`. */
+  multiplier?: number;
   group?: string;
   /** @deprecated Use `group` instead. */
   scaleGroup?: string;
@@ -31,9 +33,20 @@ export interface HistorySeries {
   points: HistoryPoint[];
 }
 
+/**
+ * Identifies what a full history load depends on: source ids, value types and value multipliers
+ * (they change parsed values). Presentation fields are deliberately absent. A source without an
+ * effective multiplier keeps the two-member form.
+ */
 export function sourceSetLoadSignature(sources: HistorySource[]): string {
   return sources
-    .map((source) => JSON.stringify([source.id, source.valueType]))
+    .map((source) => {
+      const multiplier = normalizeMultiplier(source.multiplier);
+
+      return JSON.stringify(
+        multiplier === undefined ? [source.id, source.valueType] : [source.id, source.valueType, multiplier]
+      );
+    })
     .sort()
     .join(",");
 }
@@ -272,9 +285,17 @@ export function attributeSource(entity: HassEntity, path: string[], label?: stri
   };
 }
 
-function normalizeValue(value: unknown, type: HistoryValueType): number | string | boolean | undefined {
+function normalizeValue(
+  value: unknown,
+  type: HistoryValueType,
+  multiplier = 1
+): number | string | boolean | undefined {
   if (type === "number") {
-    return asNumber(value);
+    const parsed = asNumber(value);
+    const scaled = parsed === undefined ? undefined : parsed * multiplier;
+
+    // A product that overflows is not a plottable value.
+    return scaled !== undefined && Number.isFinite(scaled) ? scaled : undefined;
   }
 
   if (type === "boolean") {
@@ -284,11 +305,16 @@ function normalizeValue(value: unknown, type: HistoryValueType): number | string
   return asString(value);
 }
 
+/**
+ * The single place where a raw state or attribute becomes a point value, shared by fetched history
+ * and live points, so the source multiplier scales numeric values exactly once. Accumulated raw
+ * states stay unscaled.
+ */
 function valueFromState(state: HistoryState, source: HistorySource): number | string | boolean | undefined {
   const attributes = state.attributes ?? state.a ?? {};
   const raw = source.kind === "entity_state" ? state.state ?? state.s : readPath(attributes, source.path ?? []);
 
-  return normalizeValue(raw, source.valueType);
+  return normalizeValue(raw, source.valueType, normalizeMultiplier(source.multiplier));
 }
 
 function timeFromState(state: HistoryState): number {

@@ -12,6 +12,8 @@ export interface SeriesConfig {
   color?: string;
   unit?: string;
   decimals?: number;
+  /** Factor applied to every numeric value of the series; finite and non-zero, otherwise ignored. */
+  multiplier?: number;
   group?: string;
   /** @deprecated Use `group` instead. */
   scaleGroup?: string;
@@ -83,6 +85,7 @@ export interface ResolvedSeries {
   color: string;
   unit?: string;
   decimals?: number;
+  multiplier?: number;
   scaleGroupKey: string;
   scaleMode: "auto" | "manual";
   scaleMin?: number;

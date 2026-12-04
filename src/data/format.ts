@@ -30,6 +30,15 @@ export function asNumber(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
+/**
+ * Validates a per-series value multiplier. Only a finite, non-zero number scales values;
+ * anything else, and 1 itself, means "no scaling" and yields undefined so that unscaled
+ * series keep identical sources and load signatures.
+ */
+export function normalizeMultiplier(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value !== 0 && value !== 1 ? value : undefined;
+}
+
 export function asStringArray(value: unknown): string[] {
   if (!Array.isArray(value)) {
     return [];

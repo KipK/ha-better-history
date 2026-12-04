@@ -37,7 +37,7 @@ Config precedence: a field in `config` wins over the matching individual propert
 
 Method: `getRuntimeConfigSnapshot(): BetterHistoryRuntimeConfigSnapshot` (synchronous, detached copies, no points, no fetch). `series` carries the configured series plus picker-added sources and resolved targets; `range` is `{ mode: "relative", hours }` for an unzoomed rolling window, otherwise `{ mode: "absolute", startDate, endDate }` matching the visible chart; `lineMode` is the runtime mode; `importedData` marks imported data. Behavior is pinned by `tests/runtime-config-snapshot.test.ts`.
 
-Config shapes: `BetterHistoryConfig`, `SeriesConfig` (`entity`, `attribute` as string or path array, `forced` default true, `label`, `color`, `unit`, `decimals` 0 to 20, `group` with deprecated alias `scaleGroup`, `scaleMode` / `scaleMin` / `scaleMax`, `scalePreference`, `lineMode`, `lineWidth`, `showPoints`, `pointRadius`) in `src/types/config.ts`; field meanings in `README.md`. A purely numeric `group` ("1", "2") is a 1-based graph-order alias; any other string is a literal group name.
+Config shapes: `BetterHistoryConfig`, `SeriesConfig` (`entity`, `attribute` as string or path array, `forced` default true, `label`, `color`, `unit`, `decimals` 0 to 20, `multiplier`, `group` with deprecated alias `scaleGroup`, `scaleMode` / `scaleMin` / `scaleMax`, `scalePreference`, `lineMode`, `lineWidth`, `showPoints`, `pointRadius`) in `src/types/config.ts`; field meanings in `README.md`. A purely numeric `group` ("1", "2") is a 1-based graph-order alias; any other string is a literal group name.
 
 ## Events
 
@@ -69,7 +69,7 @@ All bubble and are composed (`CustomEvent`). Dispatchers are in `src/ha-better-h
 ## Semver rules
 
 - The package is below 1.0: a caret range `^0.y.z` in a consumer accepts only patch releases. A minor bump (`0.y+1.0`) forces each consumer to edit its range, so use a minor for any breaking or notable change and a patch for fixes and compatible additions.
-- Compatible: new optional property, config field or `SeriesConfig` field with a default that keeps current rendering; new event; new optional `detail` member; new exported type.
+- Compatible: new optional property, config field or `SeriesConfig` field with a default that keeps current rendering (`multiplier`: finite non-zero factor on numeric values, otherwise ignored); new event; new optional `detail` member; new exported type.
 - Breaking: removing or renaming a property, attribute, event, event `detail` member, exported name, source id format or export-file field; changing a default; changing an event's timing so a consumer's handling changes; requiring a new HA component without a fallback; adding a required member to an exported interface.
 - Deprecate before removing (`scaleGroup` is kept as an alias with `@deprecated`).
 - Every public change: update `README.md`, this file, and the consumers' dependency range note in the task report (`workflows/release.md`).

@@ -160,6 +160,7 @@ interface SeriesConfig {
   color?: string;                    // CSS color; default = automatic palette
   unit?: string;                     // Override unit (for axis grouping and label)
   decimals?: number;                 // Numeric tooltip decimals, integer 0–20; omit = automatic
+  multiplier?: number;               // Factor applied to every numeric value; finite and non-zero, default 1
 
   group?: string;                    // Series with same group share a graph
   scaleGroup?: string;               // Deprecated alias for group
@@ -186,6 +187,14 @@ decimals; explicit session overrides are included in runtime snapshots and dashb
 The same menu of a numeric direct entity chip also edits its unit (shown with the unit Home
 Assistant reports for the entity; an emptied field returns to it) and its graph group.
 History JSON export includes effective tooltip precision so imported data keeps its presentation.
+
+`multiplier` rescales a numeric series before anything else reads it, so the axis, tooltip, export
+and downsampling all show the scaled values. For example, `multiplier: 60` displays a coefficient
+published per minute as per hour, and `multiplier: 0.016667` (about `1/60`) displays a duration in
+minutes as hours; set `unit` to match. A value that is not a finite, non-zero number (`0`, `NaN`,
+a string) is ignored and leaves the values unscaled. Text and boolean series are never scaled.
+Changing the multiplier reloads the history. Exported files hold the scaled points and are
+imported as stored, without applying any multiplier again.
 
 ## Attribute units
 
