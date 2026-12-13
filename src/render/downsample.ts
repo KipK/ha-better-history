@@ -1,15 +1,13 @@
-import type { HistoryPoint } from "../data/history.js";
-
+/**
+ * Reduces one run of numeric points (no gaps) to first, min, max and last per pixel bucket when it
+ * holds more than four points per plot pixel.
+ */
 export function displayNumericPoints(
-  points: HistoryPoint[],
+  numeric: Array<{ time: number; value: number }>,
   bounds: { start: number; end: number },
   plotLeft: number,
   plotWidth: number
 ): Array<{ time: number; value: number }> {
-  const numeric = points
-    .map((p) => ({ time: p.time, value: Number(p.value) }))
-    .filter((p) => Number.isFinite(p.value));
-
   const maxPoints = plotWidth * 4;
 
   if (numeric.length <= maxPoints) return numeric;

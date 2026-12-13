@@ -32,6 +32,7 @@ import {
   attributeSource,
   entityStateSource,
   sourceSetLoadSignature,
+  withoutLeadingGap,
   type HistorySeries,
   type HistorySource
 } from "./data/history.js";
@@ -1557,14 +1558,6 @@ export class HaBetterHistory extends LitElement {
     return groups;
   }
 
-  private _lineTargetX(line: NumericLineRenderData): number {
-    const points = line.points.split(" ");
-    const lastPoint = points[points.length - 1];
-    const targetX = lastPoint ? parseFloat(lastPoint.split(",")[0]) : 0;
-
-    return Number.isFinite(targetX) ? targetX : 0;
-  }
-
   private _lineDomKey(lineId: string, graphIndex: number): string {
     return `${graphIndex}:${lineId}`;
   }
@@ -1573,7 +1566,7 @@ export class HaBetterHistory extends LitElement {
     return lineDomKey.replace(/[^a-zA-Z0-9]/g, "_");
   }
 
-  private _shouldAnimateLine(line: NumericLineRenderData, lineDomKey: string, targetX = this._lineTargetX(line)): boolean {
+  private _shouldAnimateLine(line: NumericLineRenderData, lineDomKey: string, targetX = line.endX): boolean {
     const prevX = this._prevClipX.get(lineDomKey) ?? 0;
 
     return this._data.loading
@@ -1708,7 +1701,7 @@ export class HaBetterHistory extends LitElement {
                   const safeId = this._safeLineDomId(lineDomKey);
                   const clipId = `clip-${safeId}`;
                   const rectId = `rect-${safeId}`;
-                  const targetX = this._lineTargetX(line);
+                  const targetX = line.endX;
                   const initialX = this._shouldAnimateLine(line, lineDomKey, targetX)
                     ? this._prevClipX.get(lineDomKey) ?? 0
                     : targetX;
@@ -1730,10 +1723,10 @@ export class HaBetterHistory extends LitElement {
                   const lineDomKey = this._lineDomKey(line.id, graphIndex);
                   const safeId = this._safeLineDomId(lineDomKey);
                   const clipId = `clip-${safeId}`;
-                  const targetX = this._lineTargetX(line);
+                  const targetX = line.endX;
                   const needAnim = this._shouldAnimateLine(line, lineDomKey, targetX);
 
-                  return svg`<polyline class="line" style=${`--better-history-line-width:${line.lineWidth};`} clip-path="url(#${clipId})" data-line-id=${line.id} data-line-dom-key=${lineDomKey} data-animate-clip=${needAnim ? "true" : nothing} data-target-x=${targetX} points=${line.points} stroke=${line.color}></polyline>`;
+                  return svg`<path class="line" style=${`--better-history-line-width:${line.lineWidth};`} clip-path="url(#${clipId})" data-line-id=${line.id} data-line-dom-key=${lineDomKey} data-animate-clip=${needAnim ? "true" : nothing} data-target-x=${targetX} d=${line.path} stroke=${line.color}></path>`;
                 }
               )}
               ${group.pointMarkers.map((markers) => {
@@ -2088,7 +2081,7 @@ export class HaBetterHistory extends LitElement {
     const root = this.renderRoot;
     if (!root) return;
 
-    root.querySelectorAll<SVGPolylineElement>("polyline[data-line-id]").forEach((poly) => {
+    root.querySelectorAll<SVGPathElement>("path[data-line-id]").forEach((poly) => {
       const lineId = poly.getAttribute("data-line-id");
       const lineDomKey = poly.getAttribute("data-line-dom-key") ?? lineId;
       const targetX = Number(poly.getAttribute("data-target-x"));
@@ -2971,10 +2964,10 @@ export class HaBetterHistory extends LitElement {
         decimals: normalizeDecimals(record.decimals),
         scalePreference: record.scalePreference === "primary" || record.scalePreference === "secondary" ? record.scalePreference : "auto"
       };
-      const parsedPoints = points
+      const parsedPoints = withoutLeadingGap(points
         .map((point) => this._parseImportedPoint(point, valueType))
         .filter((point): point is NonNullable<ReturnType<typeof this._parseImportedPoint>> => point !== undefined)
-        .sort((left, right) => left.time - right.time);
+        .sort((left, right) => left.time - right.time));
 
       series.push({ source, points: parsedPoints });
       meta.set(id, {
@@ -2996,6 +2989,8 @@ export class HaBetterHistory extends LitElement {
     const value = record.value;
 
     if (!Number.isFinite(time)) return undefined;
+    // A null value is a gap point: the series has no value from this time until the next point.
+    if (value === null) return { time, value };
     if (valueType === "number" && typeof value === "number" && Number.isFinite(value)) return { time, value };
     if (valueType === "boolean" && typeof value === "boolean") return { time, value };
     if (valueType === "string" && typeof value === "string") return { time, value };

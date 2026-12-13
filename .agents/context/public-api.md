@@ -8,6 +8,7 @@ Consumers: `a-better-history-card` and `equinox` (separate repositories, publish
 - Values: `HaBetterHistory`, `SeriesPickerElement`, `defineHaBetterHistory(tagName = "ha-better-history")`.
 - Types: `BetterHistoryConfig`, `BetterHistoryLineMode`, `BetterHistoryRuntimeConfigSnapshot`, `BetterHistorySnapshotRange`, `SeriesConfig`, `ResolvedConfig`, `ResolvedSeries`, `AttributeUnitMap`, `HistorySource`, `HistorySeries`, `HistoryPoint`, `HistoryValueType`, `HistoryTargetSelection`, `NormalizedHistoryTargetSelection`, `HomeAssistant`, `HassEntity`, `TooltipValue`, `TooltipState`.
 - Importing the package registers `<abh-series-picker>` (guarded, once) and nothing else. `<ha-better-history>` exists only after `defineHaBetterHistory`; calling it twice, or with a tag already defined, is a no-op.
+- `HistoryPoint.value` is `number | string | boolean | null`; `null` starts a gap (no value from `time` until the next point). A built series never starts with a gap and never holds two in a row. Code that reads `HistorySeries.points` must handle `null` (`Number(null)` is `0`).
 - Types reachable from exported types but not exported themselves: `ScalePreference`, `HistorySourceKind`, `HistoryTargetValue`. Consumers can only name them structurally; exporting them is additive.
 - `HomeAssistant` / `HassEntity` are minimal structural types (`src/types/ha.ts`), not the HA frontend types: adding a required member would break consumers that pass their own object; only add optional members.
 
@@ -62,7 +63,7 @@ All bubble and are composed (`CustomEvent`). Dispatchers are in `src/ha-better-h
 ## Other contracts
 
 - Source ids: `state:<entity_id>` and `attr:<entity_id>:<dot.path>`; consumers store and compare them.
-- Export/import file: JSON with `format: "ha-better-history-series-v1"`, `exportedAt`, `loadedRange`, `viewRange`, `series[]` of `{ id, entityId, attribute, label, unit, decimals, valueType, lineMode, scalePreference, color, showPoints, pointRadius, points: [{ timestamp, value }] }` (`_exportData`, `_parseImportedSeries`). Old files stay importable: every field added later is optional on import.
+- Export/import file: JSON with `format: "ha-better-history-series-v1"`, `exportedAt`, `loadedRange`, `viewRange`, `series[]` of `{ id, entityId, attribute, label, unit, decimals, valueType, lineMode, scalePreference, color, showPoints, pointRadius, points: [{ timestamp, value }] }` (`_exportData`, `_parseImportedSeries`); `value: null` is a gap point. Old files stay importable: every field added later is optional on import.
 - CSS custom properties on the host (`--better-history-bg`, `-text-color`, `-muted-color`, `-border-color`, `-accent-color`, `-radius`, `-font-family`, `-title-*`, `-min-height`, `-surface-overflow-y`) are themable surface; listed in `README.md`.
 - HA components the element expects in the page: loaded lazily by `src/load-ha-components.ts`; a failed `ha-target-picker` load falls back to the entity-only picker.
 
@@ -70,6 +71,6 @@ All bubble and are composed (`CustomEvent`). Dispatchers are in `src/ha-better-h
 
 - The package is below 1.0: a caret range `^0.y.z` in a consumer accepts only patch releases. A minor bump (`0.y+1.0`) forces each consumer to edit its range, so use a minor for any breaking or notable change and a patch for fixes and compatible additions.
 - Compatible: new optional property, config field or `SeriesConfig` field with a default that keeps current rendering (`multiplier`: finite non-zero factor on numeric values, otherwise ignored); new event; new optional `detail` member; new exported type.
-- Breaking: removing or renaming a property, attribute, event, event `detail` member, exported name, source id format or export-file field; changing a default; changing an event's timing so a consumer's handling changes; requiring a new HA component without a fallback; adding a required member to an exported interface.
+- Breaking: removing or renaming a property, attribute, event, event `detail` member, exported name, source id format or export-file field; widening the type of a member that consumers read (such as `HistoryPoint.value`); changing a default; changing an event's timing so a consumer's handling changes; requiring a new HA component without a fallback; adding a required member to an exported interface.
 - Deprecate before removing (`scaleGroup` is kept as an alias with `@deprecated`).
 - Every public change: update `README.md`, this file, and the consumers' dependency range note in the task report (`workflows/release.md`).

@@ -4,6 +4,7 @@ import {
   fetchHistory,
   HistoryDataAccumulator,
   sourceSetLoadSignature,
+  withoutLeadingGap,
   type HistoryPoint,
   type HistorySeries,
   type HistorySource
@@ -66,6 +67,10 @@ function seriesContentEquals(left: HistorySeries[], right: HistorySeries[]): boo
 }
 
 function mergeLivePoint(points: HistoryPoint[], point: HistoryPoint): HistoryPoint[] {
+  if (point.value === null && !endsValue(points, point.time)) {
+    return points;
+  }
+
   const existingIndex = points.findIndex((item) => item.time === point.time);
 
   if (existingIndex !== -1) {
@@ -110,17 +115,29 @@ function mergeLivePoint(points: HistoryPoint[], point: HistoryPoint): HistoryPoi
   return [...points, point].sort((left, right) => left.time - right.time);
 }
 
+/**
+ * True when a gap at `time` would end a value: the latest point before it holds one. A gap after
+ * nothing or after another gap adds nothing, so an absent current state is merged once.
+ */
+function endsValue(points: HistoryPoint[], time: number): boolean {
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i].time < time) return points[i].value !== null;
+  }
+
+  return false;
+}
+
 function trimPointsToStart(points: HistoryPoint[], startTime: number): HistoryPoint[] {
   const firstVisibleIndex = points.findIndex((point) => point.time >= startTime);
 
   if (firstVisibleIndex === -1) {
-    return points.length > 1 ? [points[points.length - 1]] : points;
+    return withoutLeadingGap(points.length > 1 ? [points[points.length - 1]] : points);
   }
 
   const startIndex = Math.max(0, firstVisibleIndex - 1);
   if (startIndex === 0) return points;
 
-  return points.slice(startIndex);
+  return withoutLeadingGap(points.slice(startIndex));
 }
 
 export class DataController implements ReactiveController {

@@ -23,9 +23,15 @@ export interface HistorySource {
   scalePreference?: "auto" | "primary" | "secondary";
 }
 
+/**
+ * A recorded value of a series, valid from `time` until the next point. A `null` value starts a gap:
+ * the source had no value from `time` until the next point (absent or `null` attribute,
+ * `unavailable` / `unknown` state, or a value that does not parse as the series type). A built
+ * series never starts with a gap and never holds two gaps in a row.
+ */
 export interface HistoryPoint {
   time: number;
-  value: number | string | boolean;
+  value: number | string | boolean | null;
 }
 
 export interface HistorySeries {
@@ -285,36 +291,63 @@ export function attributeSource(entity: HassEntity, path: string[], label?: stri
   };
 }
 
-function normalizeValue(
-  value: unknown,
-  type: HistoryValueType,
-  multiplier = 1
-): number | string | boolean | undefined {
+/** Parses a raw value as the series type; `null` when it is absent or does not parse. */
+function normalizeValue(value: unknown, type: HistoryValueType, multiplier = 1): HistoryPoint["value"] {
   if (type === "number") {
     const parsed = asNumber(value);
     const scaled = parsed === undefined ? undefined : parsed * multiplier;
 
     // A product that overflows is not a plottable value.
-    return scaled !== undefined && Number.isFinite(scaled) ? scaled : undefined;
+    return scaled !== undefined && Number.isFinite(scaled) ? scaled : null;
   }
 
   if (type === "boolean") {
-    return typeof value === "boolean" ? value : undefined;
+    return typeof value === "boolean" ? value : null;
   }
 
-  return asString(value);
+  return asString(value) ?? null;
 }
 
 /**
  * The single place where a raw state or attribute becomes a point value, shared by fetched history
  * and live points, so the source multiplier scales numeric values exactly once. Accumulated raw
- * states stay unscaled.
+ * states stay unscaled. Returns `null` for an absent value (a gap) and `undefined` when the state
+ * says nothing about the source: a lightweight state fetched without attributes, for an attribute.
  */
-function valueFromState(state: HistoryState, source: HistorySource): number | string | boolean | undefined {
-  const attributes = state.attributes ?? state.a ?? {};
-  const raw = source.kind === "entity_state" ? state.state ?? state.s : readPath(attributes, source.path ?? []);
+function valueFromState(state: HistoryState, source: HistorySource): HistoryPoint["value"] | undefined {
+  const multiplier = normalizeMultiplier(source.multiplier);
 
-  return normalizeValue(raw, source.valueType, normalizeMultiplier(source.multiplier));
+  if (source.kind === "entity_state") {
+    return normalizeValue(state.state ?? state.s, source.valueType, multiplier);
+  }
+
+  const attributes = state.attributes ?? state.a;
+
+  return isRecord(attributes)
+    ? normalizeValue(readPath(attributes, source.path ?? []), source.valueType, multiplier)
+    : undefined;
+}
+
+/** The numeric value of a point (booleans as 0 / 1), or `undefined` for a gap or a non-numeric value. */
+export function numericPointValue(value: HistoryPoint["value"]): number | undefined {
+  if (value === null) return undefined;
+
+  const numeric = Number(value);
+
+  return Number.isFinite(numeric) ? numeric : undefined;
+}
+
+/**
+ * Drops gap points at the start of a series: a gap only ends a previous value, so a leading one
+ * draws nothing and would make an all-absent series look like data.
+ */
+export function withoutLeadingGap(points: HistoryPoint[]): HistoryPoint[] {
+  const firstValueIndex = points.findIndex((point) => point.value !== null);
+
+  // Unchanged input keeps its identity: live merging compares series by reference.
+  if (firstValueIndex === 0 || points.length === 0) return points;
+
+  return firstValueIndex === -1 ? [] : points.slice(firstValueIndex);
 }
 
 function timeFromState(state: HistoryState): number {
@@ -338,10 +371,11 @@ function extendPoints(points: HistoryPoint[], start: Date, end: Date): HistoryPo
   const first = sorted[0];
   const last = sorted[sorted.length - 1];
 
+  // A gap is never extended: a series whose first states are absent starts at its first value.
   return [
-    ...(first.time > startTime ? [{ time: startTime, value: first.value }] : []),
+    ...(first.time > startTime && first.value !== null ? [{ time: startTime, value: first.value }] : []),
     ...sorted,
-    ...(last.time < effectiveEnd ? [{ time: effectiveEnd, value: last.value }] : [])
+    ...(last.time < effectiveEnd && last.value !== null ? [{ time: effectiveEnd, value: last.value }] : [])
   ];
 }
 
@@ -397,7 +431,7 @@ export function currentSourcePoint(
 function currentPoint(hass: HomeAssistant, source: HistorySource, start: Date, end: Date): HistoryPoint[] {
   const point = currentSourcePoint(hass, source, start.getTime());
 
-  if (!point) {
+  if (!point || point.value === null) {
     return [];
   }
 
@@ -1125,17 +1159,23 @@ function buildSeries(
   start: Date,
   end: Date
 ): HistorySeries {
-  const points = states.flatMap((state) => {
+  const points: HistoryPoint[] = [];
+
+  for (const state of states) {
     const value = valueFromState(state, source);
     const time = timeFromState(state);
 
-    return value !== undefined && Number.isFinite(time) ? [{ time, value }] : [];
-  });
+    if (value === undefined || !Number.isFinite(time)) continue;
+    // A gap is defined by its start: repeated absent states add nothing.
+    if (value === null && points[points.length - 1]?.value === null) continue;
+
+    points.push({ time, value });
+  }
 
   const raw = points.length > 0 ? extendPoints(points, start, end) : currentPoint(hass, source, start, end);
 
   return {
     source,
-    points: deduplicatePoints(raw)
+    points: deduplicatePoints(withoutLeadingGap(raw))
   };
 }

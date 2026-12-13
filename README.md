@@ -244,6 +244,8 @@ Set `showPoints: true` on a numeric or boolean series to draw dots in `line` and
 
 The dots follow the same optimized points retained for the rendered curve after the existing display downsampling. They do not represent every Home Assistant recorder row or every integration poll. Points created only while rendering an interpolated or extended visible-range boundary are not marked. Points already present in `HistorySeries.points`, including a possible loaded-range boundary anchor, remain eligible.
 
+A recorded state without a value ends the previous value at its time: the series shows a gap until the next value, in every line mode, in segment rows, in the tooltip and in the Y scale. A missing value is a `null` or absent attribute (including a missing step of a nested attribute path), an `unavailable` or `unknown` state, or a value that does not parse as the series type. A series whose first states have no value starts at its first value. In `HistorySeries.points`, a `HistoryPoint` whose `value` is `null` starts such a gap; repeated missing states collapse into one gap point, and a series never starts with one.
+
 Use top-level HTML attributes for simple global styling:
 
 ```html
@@ -450,6 +452,8 @@ Exports use the compact `ha-better-history-series-v1` format:
   ]
 }
 ```
+
+A point whose `value` is `null` starts a gap: the source had no value from that timestamp until the next point.
 
 The optional import button accepts the same `ha-better-history-series-v1` JSON. Imported files replace the current displayed series, apply the exported loaded range and view range, and render locally without querying Home Assistant history. The optional `showPoints` and `pointRadius` metadata round-trip with each series; older v1 exports without them remain valid and default to hidden dots with a `2.5` radius.
 

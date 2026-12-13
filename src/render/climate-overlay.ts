@@ -1,5 +1,6 @@
 import { PLOT_LEFT, PLOT_WIDTH, type RenderableSeries } from "./chart.js";
 import { type NumericScale, PLOT_PADDING } from "./scales.js";
+import { numericPointValue, type HistoryPoint } from "../data/history.js";
 
 export interface HeatingAreaRenderData {
   id: string;
@@ -89,8 +90,11 @@ export function buildClimateHeatingAreas(
   if (!scale) return [];
 
   const tempPoints = tempSeries.points
-    .map((p) => ({ time: p.time, value: Number(p.value) }))
-    .filter((p) => Number.isFinite(p.value))
+    .flatMap((p) => {
+      const value = numericPointValue(p.value);
+
+      return value === undefined ? [] : [{ time: p.time, value }];
+    })
     .sort((a, b) => a.time - b.time);
 
   if (tempPoints.length === 0) return [];
@@ -128,9 +132,9 @@ export function buildClimateHeatingAreas(
 }
 
 function stateRangesFromPoints(
-  points: Array<{ time: number; value: number | string | boolean }>,
+  points: HistoryPoint[],
   bounds: { start: number; end: number }
-): Array<{ start: number; end: number; value: number | string | boolean }> {
+): Array<{ start: number; end: number; value: HistoryPoint["value"] }> {
   const now = Date.now();
   const sorted = [...points].sort((left, right) => left.time - right.time);
   const startIndex = sorted.findIndex((point) => point.time >= bounds.start);

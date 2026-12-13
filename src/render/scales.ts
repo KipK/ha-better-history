@@ -1,4 +1,4 @@
-import type { HistoryPoint } from "../data/history.js";
+import { numericPointValue, type HistoryPoint } from "../data/history.js";
 import type { HistoryValueType } from "../data/value-type.js";
 import { canonicalUnitKey, isTemperatureUnit } from "../data/temperature-units.js";
 
@@ -339,7 +339,8 @@ export function numericScalesFor(series: ScaleInput[], options: NumericScalesOpt
   for (const [order, s] of series.entries()) {
     if (s.valueType !== "number" && s.valueType !== "boolean") continue;
 
-    const values = s.points.map((p) => Number(p.value)).filter((v) => Number.isFinite(v));
+    // Gap points carry no value and never widen the scale.
+    const values = s.points.flatMap((p) => numericPointValue(p.value) ?? []);
     const fallbackMin = s.scaleMode === "manual" && s.scaleMin !== undefined ? s.scaleMin : 0;
     const fallbackMax = s.scaleMode === "manual" && s.scaleMax !== undefined ? s.scaleMax : 1;
     let dataMin = s.valueType === "boolean"

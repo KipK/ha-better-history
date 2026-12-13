@@ -62,7 +62,8 @@ export interface TooltipState {
 
 interface TooltipPoint {
   time: number;
-  value: number | string | boolean;
+  /** `null` starts a gap, as in `HistoryPoint`. */
+  value: number | string | boolean | null;
 }
 
 interface InternalSeries {
@@ -233,7 +234,8 @@ export class TooltipController implements ReactiveController {
     const selectedTime = selectedPoint.time;
     const values: TooltipValue[] = activeSeries.flatMap((s) => {
       const p = this._pointAtOrBefore(s.points, selectedTime);
-      return p ? [{ label: s.label, color: s.color, value: formatNumericValue(p.value, s.decimals, this._language), unit: s.unit }] : [];
+      // A series inside a gap has no value at that instant.
+      return p && p.value !== null ? [{ label: s.label, color: s.color, value: formatNumericValue(p.value, s.decimals, this._language), unit: s.unit }] : [];
     });
     const rowCount = values.length;
     const tooltipHeight = this._tooltipHeight(rowCount);
@@ -434,6 +436,9 @@ export class TooltipController implements ReactiveController {
     let distance = Number.POSITIVE_INFINITY;
 
     for (const item of series) {
+      // A series inside a gap at the cursor offers no point: the nearest one lies across the gap.
+      if (this._pointAtOrBefore(item.points, time)?.value === null) continue;
+
       const point = this._nearest(item.points, time);
       if (!point) continue;
 

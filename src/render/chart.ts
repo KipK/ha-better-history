@@ -3,7 +3,7 @@ import { numericScalesFor, plotBottomFor, GRAPH_TOP, GRAPH_HEIGHT, PLOT_PADDING,
 import { canonicalUnitKey } from "../data/temperature-units.js";
 import { displayNumericPoints } from "./downsample.js";
 import { buildClimateHeatingAreas, type HeatingAreaRenderData } from "./climate-overlay.js";
-import type { HistoryPoint } from "../data/history.js";
+import { numericPointValue, type HistoryPoint } from "../data/history.js";
 import type { HistoryValueType } from "../data/value-type.js";
 import type { BetterHistoryLineMode } from "../types/config.js";
 
@@ -40,9 +40,23 @@ export interface RenderableSeries {
 export interface NumericLineRenderData {
   id: string;
   color: string;
-  points: string;
+  /** SVG path data: one subpath per run of values, so gaps draw nothing. */
+  path: string;
   pathLength: number;
+  /** X of the last drawn point, where the reveal clip ends. */
+  endX: number;
   lineWidth: string;
+}
+
+interface NumericPoint {
+  time: number;
+  value: number;
+}
+
+/** A numeric render point; `null` starts a gap, as in `HistoryPoint`. */
+interface NumericRenderPoint {
+  time: number;
+  value: number | null;
 }
 
 export interface NumericPointRenderData {
@@ -170,8 +184,10 @@ function seriesStateRanges(
     const nextTime = points[i + 1]?.time;
     const fallbackEnd = extendLastToEnd ? bounds.end : point.time;
     const end = Math.min(nextTime ?? fallbackEnd, bounds.end, now);
+    const value = point.value;
 
-    return end > start ? [{ start, end, value: point.value }] : [];
+    // A gap point ends the previous range and draws nothing until the next point.
+    return end > start && value !== null ? [{ start, end, value }] : [];
   });
 }
 
@@ -218,14 +234,62 @@ function buildNumericLines(
 
     if (!scale) return [];
 
-    const boundedPoints = numericPointsForRender(series.points, bounds, series.lineMode, options);
-    const displayPoints = displayNumericPoints(boundedPoints, bounds, PLOT_LEFT, PLOT_WIDTH);
-    const { points, pathLength } = series.lineMode === "line"
-      ? toLinePath(displayPoints, bounds, scale)
-      : toStepPath(displayPoints, bounds, scale);
+    const { path, pathLength, endX } = numericLinePath(series, bounds, scale, options);
 
-    return [{ id: series.id, color: series.color, points, pathLength, lineWidth: series.lineWidth }];
+    return [{ id: series.id, color: series.color, path, pathLength, endX, lineWidth: series.lineWidth }];
   });
+}
+
+/**
+ * Line or stair geometry of a numeric series: render points bounded to the view, split into runs
+ * at gaps, each run downsampled and drawn as its own subpath.
+ */
+function numericLinePath(
+  series: RenderableSeries,
+  bounds: { start: number; end: number },
+  scale: NumericScale,
+  options: NumericLineRenderOptions
+): { path: string; pathLength: number; endX: number; displayPoints: NumericPoint[] } {
+  const toPath = series.lineMode === "line" ? toLinePath : toStepPath;
+  const runs = numericRuns(numericPointsForRender(series.points, bounds, series.lineMode, options))
+    .map((run) => displayNumericPoints(run, bounds, PLOT_LEFT, PLOT_WIDTH));
+  const pieces = runs.map((run) => toPath(run, bounds, scale));
+  const lastRun = runs[runs.length - 1];
+  const lastPoint = lastRun?.[lastRun.length - 1];
+
+  return {
+    path: pieces.map((piece) => `M${piece.points}`).join(" "),
+    pathLength: pieces.reduce((total, piece) => total + piece.pathLength, 0),
+    endX: lastPoint ? Number(xFor(lastPoint.time, bounds).toFixed(1)) : 0,
+    displayPoints: runs.flat()
+  };
+}
+
+/**
+ * Splits render points at gaps into runs of numeric points. A value holds until the gap that
+ * follows it, so a run closed by a gap ends with its last value at the gap time.
+ */
+function numericRuns(points: NumericRenderPoint[]): NumericPoint[][] {
+  const runs: NumericPoint[][] = [];
+  let run: NumericPoint[] = [];
+
+  for (const point of points) {
+    if (point.value !== null) {
+      run.push({ time: point.time, value: point.value });
+      continue;
+    }
+
+    const last = run[run.length - 1];
+    if (!last) continue;
+
+    if (point.time > last.time) run.push({ time: point.time, value: last.value });
+    runs.push(run);
+    run = [];
+  }
+
+  if (run.length > 0) runs.push(run);
+
+  return runs;
 }
 
 function numericPointsForRender(
@@ -233,10 +297,9 @@ function numericPointsForRender(
   bounds: { start: number; end: number },
   lineMode: BetterHistoryLineMode,
   options: NumericLineRenderOptions
-): HistoryPoint[] {
+): NumericRenderPoint[] {
   const numeric = points
-    .map((point) => ({ time: point.time, value: Number(point.value) }))
-    .filter((point) => Number.isFinite(point.value))
+    .map((point) => ({ time: point.time, value: numericPointValue(point.value) ?? null }))
     .sort((left, right) => left.time - right.time);
   const bounded = numeric.filter((point) => point.time >= bounds.start && point.time <= bounds.end);
 
@@ -245,7 +308,7 @@ function numericPointsForRender(
   }
 
   const previous = [...numeric].reverse().find((point) => point.time < bounds.start);
-  const result: HistoryPoint[] = previous && (bounded.length === 0 || bounded[0].time > bounds.start)
+  const result: NumericRenderPoint[] = previous && (bounded.length === 0 || bounded[0].time > bounds.start)
     ? [{ time: bounds.start, value: previous.value }, ...bounded]
     : bounded;
   const last = result[result.length - 1];
@@ -256,12 +319,14 @@ function numericPointsForRender(
 }
 
 function interpolatedPoint(
-  before: { time: number; value: number } | undefined,
-  after: { time: number; value: number } | undefined,
+  before: NumericRenderPoint | undefined,
+  after: NumericRenderPoint | undefined,
   time: number
-): { time: number; value: number } | undefined {
-  if (!before || !after || before.time === after.time) return undefined;
+): NumericRenderPoint | undefined {
+  if (!before || !after || before.value === null || before.time === after.time) return undefined;
   if (before.time > time || after.time < time) return undefined;
+  // A value followed by a gap holds until the gap.
+  if (after.value === null) return { time, value: before.value };
 
   const ratio = (time - before.time) / (after.time - before.time);
 
@@ -269,10 +334,10 @@ function interpolatedPoint(
 }
 
 function linePointsForRender(
-  numeric: Array<{ time: number; value: number }>,
-  bounded: Array<{ time: number; value: number }>,
+  numeric: NumericRenderPoint[],
+  bounded: NumericRenderPoint[],
   bounds: { start: number; end: number }
-): Array<{ time: number; value: number }> {
+): NumericRenderPoint[] {
   const beforeStart = [...numeric].reverse().find((point) => point.time < bounds.start);
   const afterStart = numeric.find((point) => point.time > bounds.start);
   const beforeEnd = [...numeric].reverse().find((point) => point.time < bounds.end);
@@ -285,7 +350,7 @@ function linePointsForRender(
     : interpolatedPoint(beforeEnd, afterEnd, bounds.end);
 
   return [startPoint, ...bounded, endPoint]
-    .filter((point): point is { time: number; value: number } => point !== undefined);
+    .filter((point): point is NumericRenderPoint => point !== undefined);
 }
 
 function columnBaseline(scale: NumericScale): number {
@@ -311,8 +376,8 @@ function buildNumericColumns(
     const ranges = seriesStateRanges(series, bounds, options.extendColumnToEnd);
 
     return ranges.flatMap((range, index) => {
-      const value = Number(range.value);
-      if (!Number.isFinite(value)) return [];
+      const value = numericPointValue(range.value);
+      if (value === undefined) return [];
 
       const x = xFor(range.start, bounds);
       const endX = xFor(range.end, bounds);
@@ -637,12 +702,12 @@ export function buildChartData(
   };
 }
 
-function numericPointKey(point: { time: number; value: number }): string {
+function numericPointKey(point: NumericPoint): string {
   return `${point.time}\u0000${point.value}`;
 }
 
 function toPointMarkerPath(
-  points: Array<{ time: number; value: number }>,
+  points: NumericPoint[],
   bounds: { start: number; end: number },
   scale: NumericScale
 ): string {
@@ -668,27 +733,25 @@ function buildGroupNumericRenderData(
     if (!scale) continue;
 
     const localScale: NumericScale = { ...scale, top: GRAPH_TOP, height: graphHeight };
-    const boundedPoints = numericPointsForRender(item.points, bounds, item.lineMode, options);
-    const displayPoints = displayNumericPoints(boundedPoints, bounds, PLOT_LEFT, PLOT_WIDTH);
-    const { points, pathLength } = item.lineMode === "line"
-      ? toLinePath(displayPoints, bounds, localScale)
-      : toStepPath(displayPoints, bounds, localScale);
+    const { path: linePath, pathLength, endX, displayPoints } = numericLinePath(item, bounds, localScale, options);
 
     lines.push({
       id: item.id,
       color: item.color,
-      points,
+      path: linePath,
       pathLength,
+      endX,
       lineWidth: item.lineWidth
     });
 
     if (!item.showPoints) continue;
 
     const originalPointKeys = new Set(
-      item.points
-        .map((point) => ({ time: point.time, value: Number(point.value) }))
-        .filter((point) => Number.isFinite(point.value))
-        .map(numericPointKey)
+      item.points.flatMap((point) => {
+        const value = numericPointValue(point.value);
+
+        return value === undefined ? [] : [numericPointKey({ time: point.time, value })];
+      })
     );
     const markerPoints = displayPoints.filter((point) => originalPointKeys.has(numericPointKey(point)));
     const path = toPointMarkerPath(markerPoints, bounds, localScale);
@@ -725,8 +788,8 @@ function buildGroupNumericColumns(
       const ranges = seriesStateRanges(s, bounds, options.extendColumnToEnd);
 
       return ranges.flatMap((range, index) => {
-        const value = Number(range.value);
-        if (!Number.isFinite(value)) return [];
+        const value = numericPointValue(range.value);
+        if (value === undefined) return [];
 
         const x = xFor(range.start, bounds);
         const endX = xFor(range.end, bounds);
