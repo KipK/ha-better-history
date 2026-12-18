@@ -272,15 +272,39 @@ export function entityStateSource(entity: HassEntity): HistorySource | undefined
   };
 }
 
+/**
+ * Typed source of an attribute from its current value; `undefined` when the value has no type
+ * (absent, empty, object). A numeric string counts as a number, a blank one does not
+ * (`Number("")` is `0`).
+ */
 export function attributeSource(entity: HassEntity, path: string[], label?: string): HistorySource | undefined {
   const value = readPath(entity.attributes, path);
-  const numericStringValue = typeof value === "string" && Number.isFinite(Number(value)) ? Number(value) : value;
-  const type = valueType(numericStringValue);
+  const isNumericString = typeof value === "string" && value.trim() !== "" && Number.isFinite(Number(value));
+  const type = valueType(isNumericString ? Number(value) : value);
 
-  if (!type) {
-    return undefined;
-  }
+  return type ? buildAttributeSource(entity, path, type, label) : undefined;
+}
 
+/**
+ * Attribute source offered by the picker: the typed source, or a string source while the value is
+ * empty (`null` or a blank string), which is the type `resolveConfig` gives such a series. Its empty
+ * points are gaps, and a configured series is promoted once a typed value appears.
+ */
+export function selectableAttributeSource(entity: HassEntity, path: string[]): HistorySource | undefined {
+  const typed = attributeSource(entity, path);
+  if (typed) return typed;
+
+  const value = readPath(entity.attributes, path);
+  const isEmpty = value === null || (typeof value === "string" && value.trim() === "");
+  return isEmpty ? buildAttributeSource(entity, path, "string") : undefined;
+}
+
+function buildAttributeSource(
+  entity: HassEntity,
+  path: string[],
+  type: HistoryValueType,
+  label?: string
+): HistorySource {
   return {
     id: `attr:${entity.entity_id}:${path.join(".")}`,
     kind: "entity_attribute",

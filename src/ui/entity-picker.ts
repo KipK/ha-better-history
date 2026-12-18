@@ -1,6 +1,5 @@
 import { html, nothing, type TemplateResult } from "lit";
-import { entityStateSource, attributeSource, valueType, type HistorySource } from "../data/history.js";
-import type { HistoryValueType } from "../data/value-type.js";
+import { entityStateSource, selectableAttributeSource, type HistorySource } from "../data/history.js";
 import type { HassEntity, HomeAssistant } from "../types/ha.js";
 import type { ResolvedConfig, ResolvedSeries } from "../types/config.js";
 import { ensureHaComponents } from "../load-ha-components.js";
@@ -284,7 +283,6 @@ export interface EntityPickerRenderOpts {
 interface AttributeSearchResult {
   key: string;
   dottedPath: string;
-  valueType: HistoryValueType;
   source: HistorySource;
 }
 
@@ -864,11 +862,9 @@ function renderBrowserEntries(
   opts: EntityPickerRenderOpts
 ): TemplateResult {
   const entries = Object.entries(current).sort(([left], [right]) => left.localeCompare(right));
-  const hasVisibleAttributes = entries.some(([key, value]) => {
-    if (isRecord(value)) return true;
-    const type = valueType(value);
-    return type !== undefined && Boolean(attributeSource(entity, [...path, key]));
-  });
+  const hasVisibleAttributes = entries.some(([key, value]) =>
+    isRecord(value) || selectableAttributeSource(entity, [...path, key]) !== undefined
+  );
 
   return html`
     <div class="entity-browser-entries">
@@ -1054,29 +1050,24 @@ function renderTreeEntry(
     `;
   }
 
-  const type = valueType(value);
-  const fullPath = [...path, key];
-  if (!type) return nothing;
-
-  const source = attributeSource(entity, fullPath);
+  const source = selectableAttributeSource(entity, [...path, key]);
   if (!source) return nothing;
-  return renderAttributeEntry({ label: key, source, type, opts });
+  return renderAttributeEntry({ label: key, source, opts });
 }
 
 function renderAttributeEntry(params: {
   label: string;
   source: HistorySource;
-  type: HistoryValueType;
   opts: EntityPickerRenderOpts;
   secondary?: string;
 }): TemplateResult {
-  const { label, source, type, opts, secondary } = params;
+  const { label, source, opts, secondary } = params;
   const content = html`
     <span class="entity-browser-entry-text">
       <span class="entity-browser-entry-label">${label}</span>
       ${secondary ? html`<span class="entity-browser-entry-secondary">${secondary}</span>` : nothing}
     </span>
-    <span class="entity-browser-entry-type">${type}</span>
+    <span class="entity-browser-entry-type">${source.valueType}</span>
   `;
 
   if (isSelectedSource(source.id, opts)) {
@@ -1124,7 +1115,6 @@ function renderAttributeSearchResults(entity: HassEntity, opts: EntityPickerRend
         renderAttributeEntry({
           label: result.key,
           source: result.source,
-          type: result.valueType,
           opts,
           secondary: result.dottedPath
         })
@@ -1157,9 +1147,8 @@ function flattenAttributeMatches(
         continue;
       }
 
-      const type = valueType(value);
-      const source = type ? attributeSource(entity, fullPath) : undefined;
-      if (!type || !source) continue;
+      const source = selectableAttributeSource(entity, fullPath);
+      if (!source) continue;
 
       const searchable = attributeSearchText(fullPath, value);
       if (!searchable.includes(normalizedQuery)) continue;
@@ -1167,7 +1156,6 @@ function flattenAttributeMatches(
       results.push({
         key,
         dottedPath: fullPath.join("."),
-        valueType: type,
         source
       });
     }

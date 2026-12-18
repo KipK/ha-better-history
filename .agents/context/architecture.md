@@ -16,7 +16,7 @@ Data direction: `config` / properties -> `resolveConfig` -> `ResolvedConfig.seri
 | `src/controllers/data-controller.ts` | `DataController`: load sessions, `fetch`, `addSources`, `removeSources`, `updateLivePoints`, `setImportedSeries`, `changedSourceIds` |
 | `src/controllers/tooltip-controller.ts` | `TooltipController`: pointer to nearest point, placement, `tooltip-changed` event |
 | `src/render/tooltip-placement.ts` | Pure tooltip layout: side choice with flip hysteresis, anchor, vertical centring |
-| `src/data/history.ts` | `HistorySource` / `HistorySeries` / `HistoryPoint`, `entityStateSource`, `attributeSource`, `fetchHistory`, `HistoryDataAccumulator`, `sourceSetLoadSignature`, adaptive chunking |
+| `src/data/history.ts` | `HistorySource` / `HistorySeries` / `HistoryPoint`, `entityStateSource`, `attributeSource`, `selectableAttributeSource`, `fetchHistory`, `HistoryDataAccumulator`, `sourceSetLoadSignature`, adaptive chunking |
 | `src/data/history-queue.ts` | `runHistoryQueue`: batch runner, default concurrency 1 |
 | `src/data/resolve-config.ts` | `resolveConfig`: config/properties to `ResolvedConfig`; series ids, climate expansion, scale group keys, temperature-unit normalization |
 | `src/data/targets.ts` | Native target selection: normalize, merge, remove, resolve to entity ids from `hass` registries, `targetEntitySources` |
